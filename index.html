@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+<meta charset="utf-8">
+<title>Airports per State</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+<style>
+  body {
+    font-family: Arial;
+  }
+  #map {
+    height: 600px;
+  }
+  .legend {
+    background: white;
+    padding: 10px;
+    line-height: 18px;
+    color: #555;
+    border-radius: 4px;
+  }
+  .legend i {
+    width: 18px;
+    height: 18px;
+    float: left;
+    margin-right: 8px;
+    opacity: 0.7;
+  }
+</style>
+</head>
+
+<body>
+
+<h2>Airports by U.S. State</h2>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+
+<script>
+
+// Initialize map
+var map = L.map('map').setView([39, -98], 4);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19
+}).addTo(map);
+
+// Load both GeoJSON files
+Promise.all([
+  fetch("states.json").then(res => res.json()),
+  fetch("airports.geojson").then(res => res.json())
+]).then(function(data) {
+
+  var states = data[0];
+  var airports = data[1];
+
+  // Count airports per state + compute rate
+  states.features.forEach(function(state) {
+
+    var pts = turf.pointsWithinPolygon(airports, state);
+    state.properties.airport_count = pts.features.length;
+
+    var area = turf.area(state); // m²
+    state.properties.airport_rate = state.properties.airport_count / (area / 1_000_000);
+  });
+
+  // Color scale
+  function getColor(d) {
+    return d > 100 ? '#800026' :
+           d > 50  ? '#BD0026' :
+           d > 20  ? '#E31A1C' :
+           d > 10  ? '#FC4E2A' :
+           d > 5   ? '#FD8D3C' :
+                     '#FFEDA0';
+  }
+
+  // Choropleth: counts
+  var countLayer = L.geoJSON(states, {
+    style: function(feature) {
+      return {
+        fillColor: getColor(feature.properties.airport_count),
+        weight: 1,
+        color: 'black',
+        fillOpacity: 0.7
+      };
+    },
+    onEachFeature: function(feature, layer) {
+      layer.bindPopup(
+        feature.properties.NAME +
+        "<br>Airports: " + feature.properties.airport_count
+      );
+    }
+  });
+
+  // Choropleth: rate
+  var rateLayer = L.geoJSON(states, {
+    style: function(feature) {
+      return {
+        fillColor: getColor(feature.properties.airport_rate),
+        weight: 1,
+        color: 'black',
+        fillOpacity: 0.7
+      };
+    },
+    onEachFeature: function(feature, layer) {
+      layer.bindPopup(
+        feature.properties.NAME +
+        "<br>Airports per km²: " +
+        feature.properties.airport_rate.toFixed(3)
+      );
+    }
+  });
+
+  // Proportional symbol layer
+  var symbolLayer = L.layerGroup();
+
+  states.features.forEach(function(state) {
+    var centroid = turf.centroid(state);
+    var coords = centroid.geometry.coordinates;
+    var count = state.properties.airport_count;
+
+    var marker = L.circleMarker([coords[1], coords[0]], {
+      radius: count * 0.3,
+      fillColor: "blue",
+      color: "black",
+      weight: 1,
+      fillOpacity: 0.6
+    });
+
+    marker.bindPopup(
+      state.properties.NAME +
+      "<br>Airports: " + count
+    );
+
+    symbolLayer.addLayer(marker);
+  });
+
+  // Airport points layer
+  var airportPoints = L.geoJSON(airports, {
+    pointToLayer: function(feature, latlng) {
+      return L.circleMarker(latlng, {
+        radius: 4,
+        fillColor: "yellow",
+        color: "black",
+        weight: 1,
+        fillOpacity: 0.9
+      });
+    },
+    onEachFeature: function(feature, layer) {
+      layer.bindPopup("Airport: " + (feature.properties.name || "Unknown"));
+    }
+  });
+
+  // Add default layer
+  countLayer.addTo(map);
+
+  // Legend control
+  var legend = L.control({position: 'bottomright'});
+
+  legend.onAdd = function (map) {
+    var div = L.DomUtil.create('div', 'legend');
+    var grades = [0, 5, 10, 20, 50, 100];
+
+    div.innerHTML += "<strong>Legend</strong><br>";
+
+    for (var i = 0; i < grades.length; i++) {
+      div.innerHTML +=
+        '<i style="background:' + getColor(grades[i] + 1) + '"></i> ' +
+        grades[i] + (grades[i + 1] ? '&ndash;' + grades[i + 1] + '<br>' : '+');
+    }
+
+    return div;
+  };
+
+  // Add legend by default (counts layer)
+  legend.addTo(map);
+
+  // Layer switcher
+  var layers = {
+    "Airport Counts (Choropleth)": countLayer,
+    "Airport Rate (Choropleth)": rateLayer,
+    "Proportional Symbols": symbolLayer,
+    "Airport Points": airportPoints
+  };
+
+  L.control.layers(layers).addTo(map);
+
+  // Show/hide legend depending on active layer
+  map.on('baselayerchange', function(e) {
+    if (e.name === "Airport Counts (Choropleth)" || e.name === "Airport Rate (Choropleth)") {
+      legend.addTo(map);
+    } else {
+      map.removeControl(legend);
+    }
+  });
+
+}); // closes Promise.all().then()
+
+</script>
+
+</body>
+</html>
